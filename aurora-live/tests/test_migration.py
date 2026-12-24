@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from webhook_dns_fixture import mock_public_webhook_dns
 from identity import CURRENT_WORKSPACE
 from operations import Operations
 from scripts.migrate_sqlite_to_postgres import migrate
@@ -35,7 +36,7 @@ class MigrationTests(unittest.TestCase):
             workspace_id = context["workspace_id"]
             source.add_watchlist(user["id"], {"name": "Ports", "query": "port"}, workspace_id)
             from unittest.mock import patch
-            with patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))]):
+            with mock_public_webhook_dns():
                 operations.add_webhook(user["id"], {"name": "Ops", "url": "https://hooks.example.com/aurora"}, workspace_id)
             result = source.ingest({"events": [E]}, workspace_id=workspace_id, actor_user_id=user["id"])
             incident_id = result["incident_ids"][0]

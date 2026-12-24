@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from delivery import deliver_pending
 from feeds import json_feed, rss_feed
+from webhook_dns_fixture import mock_public_webhook_dns
 from operations import Operations
 from storage import Store
 
@@ -111,7 +112,7 @@ class PlatformTests(unittest.TestCase):
     def test_webhook_delivery_guard(self):
         with self.assertRaises(ValueError): self.operations.add_webhook(self.user["id"], {"name":"bad","url":"http://127.0.0.1/x"}, self.workspace_id)
         with self.assertRaises(ValueError): self.operations.add_webhook(self.user["id"], {"name":"bad2","url":"https://127.0.0.1/x"}, self.workspace_id)
-        public_dns = patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))])
+        public_dns = mock_public_webhook_dns()
         with public_dns:
             self.operations.add_webhook(self.user["id"], {"name":"Ops","url":"https://hooks.example.com/aurora"}, self.workspace_id)
         self.store.add_watchlist(self.user["id"], {"name":"Ports","query":"port"}, self.workspace_id)

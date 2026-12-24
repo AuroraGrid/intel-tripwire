@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from durable_public import DurableAbuseLimiter, DurableNotificationStore
 from phase42_complete import Phase42Application
+from webhook_dns_fixture import mock_public_webhook_dns
 from phase43_complete import Phase43Application
 from phase43_public import AbuseLimiter, public_config
 from storage import Store
@@ -39,7 +40,7 @@ class Phase43Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             store = Store(Path(temp) / "push.db")
             notes = DurableNotificationStore(store=store)
-            with patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))]):
+            with mock_public_webhook_dns():
                 result = notes.add({"endpoint": "https://push.example.com/sub", "keys": {"p256dh": "x"}})
             self.assertTrue(result["stored"])
             self.assertEqual(notes.count(), 1)

@@ -4,6 +4,7 @@ import io
 import json
 import struct
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 from phase34_complete import Phase34Application
@@ -86,7 +87,8 @@ class Phase35Tests(unittest.TestCase):
         self.assertIn("/2026/07/27/png/epic_1b_20260727120000.png", candidate.image_url)
         self.assertEqual(candidate.captured_at, "2026-07-27T12:00:00Z")
 
-    def test_engine_fetches_validates_hashes_qualifies_and_persists(self):
+    @patch("phase35_ingestion._now", return_value="2026-07-27T12:05:00Z")
+    def test_engine_fetches_validates_hashes_qualifies_and_persists(self, test_clock):
         registry = ImageRegistry()
         store = IngestionStore(":memory:")
         engine = ImageryIngestionEngine(registry, store, transport=FakeTransport())
@@ -100,6 +102,13 @@ class Phase35Tests(unittest.TestCase):
         self.assertEqual(len(item["content_sha256"]), 64)
         self.assertEqual(store.runs()[0]["status"], "SUCCESS")
         self.assertEqual(store.observations()[0]["source_id"], item["source_id"])
+        # Same source and capture date, beyond unchanged seven-day policy.
+        test_clock.return_value = "2026-08-03T12:00:01Z"
+        stale_registry = ImageRegistry()
+        stale_store = IngestionStore(":memory:")
+        stale_engine = ImageryIngestionEngine(stale_registry, stale_store, transport=FakeTransport())
+        stale_engine.run_adapter(FixtureAdapter())
+        self.assertEqual(stale_registry.list()[0]["state"], "STALE")
 
     def test_invalid_image_is_recorded_as_failure(self):
         registry = ImageRegistry()

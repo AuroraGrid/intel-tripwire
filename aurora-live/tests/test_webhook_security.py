@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from webhook_security import resolve_public_https_url
+from webhook_dns_fixture import mock_public_webhook_dns
 
 
 def _ai(ip: str, port: int = 443):
@@ -37,6 +38,16 @@ class WebhookSecurityTests(unittest.TestCase):
 
         url = resolve_public_https_url("https://hooks.example.com/aurora", resolver=resolver)
         self.assertEqual(url, "https://hooks.example.com/aurora")
+
+    def test_fixture_does_not_replace_global_dns_used_by_postgres(self):
+        original_getaddrinfo = socket.getaddrinfo
+        with mock_public_webhook_dns() as proxy:
+            self.assertIs(socket.getaddrinfo, original_getaddrinfo)
+            self.assertEqual(resolve_public_https_url("https://hooks.example.com/aurora"), "https://hooks.example.com/aurora")
+            proxy.getaddrinfo.assert_called_once_with("hooks.example.com", 443, type=socket.SOCK_STREAM)
+            with self.assertRaises(ValueError):
+                resolve_public_https_url("https://127.0.0.1/hook")
+        self.assertIs(socket.getaddrinfo, original_getaddrinfo)
 
     def test_rejects_metadata_hostname(self):
         with self.assertRaises(ValueError):
