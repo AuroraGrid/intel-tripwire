@@ -1,75 +1,53 @@
-﻿name: Staging deploy and smoke tests (service Postgres)
-
+name: Isolated migration and smoke validation (disposable Postgres)
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+  workflow_call:
   push:
-    branches:
-      - main
-
+    branches: [main]
+permissions:
+  contents: read
 jobs:
-  deploy-and-smoke:
+  migration-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
+          POSTGRES_DB: intel_ci_disposable
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=2s --health-retries=10
+          --health-cmd="pg_isready -U postgres -d intel_ci_disposable" --health-interval=5s --health-timeout=2s --health-retries=10
     env:
-      AURORA_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      AURORA_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      AURORA_PHASE36_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/postgres
-      AURORA_PHASE37_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/postgres
+      AURORA_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
+      AURORA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
+      AURORA_PHASE36_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
+      AURORA_PHASE37_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Debug runner info
-        run: |
-          echo "Runner uname:"; uname -a || hostname
-          echo "Environment sample:"; env | sort | sed -n '1,200p'
-
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c
         with:
           python-version: '3.12'
-
-      - name: Install system deps (psql)
+      - name: Install test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-
-      - name: Install Python deps
-        run: |
-          python -m pip install --upgrade pip
           python -m pip install pytest
           python -m pip install -r aurora-live/requirements.txt
-
-      - name: Run migration script (migrate_sqlite_to_postgres)
+      - name: Verify disposable database identity before migration tests
         run: |
-          # Create a small sqlite fixture and run the migration into staging DB
-          python - <<'PY'
-import sqlite3, json, tempfile, os
-from pathlib import Path
-p=Path('tmp_migration_fixture.db')
-if p.exists(): p.unlink()
-conn=sqlite3.connect(p)
-conn.execute('CREATE TABLE sample(id INTEGER PRIMARY KEY, value TEXT)')
-conn.execute("INSERT INTO sample(value) VALUES('smoke')")
-conn.commit(); conn.close()
-print('fixture created', p)
-PY
-          python aurora-live/scripts/migrate_sqlite_to_postgres.py --source tmp_migration_fixture.db --target $AURORA_TEST_DATABASE_URL --truncate-target || true
-
-      - name: Run smoke tests against staging DB
+          python - <<'PYCODE'
+          import os, psycopg
+          from urllib.parse import urlparse
+          keys=('AURORA_TEST_POSTGRES_URL','AURORA_TEST_DATABASE_URL','AURORA_PHASE36_POSTGRES_DSN','AURORA_PHASE37_POSTGRES_DSN')
+          for key in keys:
+              dsn=os.environ[key]
+              parsed=urlparse(dsn)
+              assert (parsed.hostname, parsed.port, parsed.path) == ('127.0.0.1', 5432, '/intel_ci_disposable'), 'Refusing non-fixture database'
+              with psycopg.connect(dsn, connect_timeout=5) as conn:
+                  assert conn.execute('SELECT current_database()').fetchone()[0] == 'intel_ci_disposable'
+          PYCODE
+      - name: Run actual cutover and operational store smoke tests
         run: |
-          # Run the migration unit tests and any Postgres-specific tests
-          python -m pytest aurora-live/tests/test_migration.py -q || true
-          python -m pytest aurora-live/tests/test_phase36.py::Phase36Tests::test_postgres_migration_contract -q || true
-
-      - name: Post-deploy note
-        run: echo "Staging deploy & smoke steps completed. Review logs for migration and test results."
+          python -m pytest aurora-live/tests/test_migration.py::MigrationTests::test_sqlite_to_postgres_cutover aurora-live/tests/test_phase36.py::Phase36Tests::test_postgres_operational_store_contract -q -rs
