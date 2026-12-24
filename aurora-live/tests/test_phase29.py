@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 from pathlib import Path
 
@@ -112,7 +113,8 @@ class Phase29Tests(unittest.TestCase):
             len(self.enterprise.policies(self.actor, "production-baseline")), 2
         )
 
-    def test_compliance_requires_current_attestation(self):
+    @patch("phase29_enterprise.now", return_value="2026-07-26T12:00:00Z")
+    def test_compliance_requires_current_attestation(self, test_clock):
         self.enterprise.publish_policy(self.actor, self.policy_payload())
         deployment = self.enterprise.register_deployment(
             self.actor, self.deployment_payload()
@@ -139,6 +141,12 @@ class Phase29Tests(unittest.TestCase):
                 "enterprise_ready"
             ]
         )
+        # Preserve the actual 30-day expiry rule; advancing only the test clock
+        # past the validity window must make this otherwise-passing record fail closed.
+        test_clock.return_value = "2026-08-25T12:00:01Z"
+        expired = self.enterprise.compliance(self.actor, deployment["id"])
+        self.assertFalse(expired["enterprise_ready"])
+        self.assertEqual(expired["deployments"][0]["status"], "NOT_VERIFIED")
 
     def test_failed_control_and_region_block_readiness(self):
         self.enterprise.publish_policy(
