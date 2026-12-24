@@ -3,8 +3,9 @@ name: AURORA Live Qualification
 on:
   pull_request:
     paths:
+      # Explicit manual dispatch remains available for fixture/workflow-only changes.
       - "aurora-live/**"
-      - ".github/workflows/aurora-live-qualification.yml"
+      - "!aurora-live/tests/**"
   workflow_dispatch:
 
 permissions:

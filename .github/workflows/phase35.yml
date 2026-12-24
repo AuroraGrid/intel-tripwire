@@ -45,6 +45,8 @@ jobs:
         run: python -c "import release_wsgi; from phase35_complete import Phase35Application; assert isinstance(release_wsgi.application, Phase35Application)"
 
   live-official-source-proof:
+    # Real upstream requests are explicitly dispatched; compile and unit gates remain automatic.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
