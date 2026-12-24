@@ -67,10 +67,9 @@ jobs:
           sudo iptables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -o lo -j ACCEPT
           sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -j REJECT
           sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -o lo -j ACCEPT
-          cd "$fixture_dir"
           fixture_dsn='postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable'
           # Fail closed if either real firewall denial or real DB fixture identity is not established.
-          sudo -u intel-ci env -i HOME=/home/intel-ci PATH=/usr/bin:/bin "$py" - <<'PYCODE'
+          sudo -u intel-ci env -i HOME=/home/intel-ci PATH=/usr/bin:/bin /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"' intel-ci "$fixture_dir" "$py" - <<'PYCODE'
           import psycopg,socket
           with psycopg.connect("postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable",connect_timeout=5) as con:
               assert con.execute("select current_database()").fetchone()[0]=="intel_ci_disposable"
@@ -83,4 +82,4 @@ jobs:
                   continue
               raise RuntimeError("non-fixture connection unexpectedly allowed")
           PYCODE
-          sudo -u intel-ci env -i HOME=/home/intel-ci PATH=/usr/bin:/bin             AURORA_TEST_POSTGRES_URL="$fixture_dsn" AURORA_TEST_DATABASE_URL="$fixture_dsn"             AURORA_PHASE36_POSTGRES_DSN="$fixture_dsn" AURORA_PHASE37_POSTGRES_DSN="$fixture_dsn"             "$py" -m pytest -q
+          sudo -u intel-ci env -i HOME=/home/intel-ci PATH=/usr/bin:/bin             AURORA_TEST_POSTGRES_URL="$fixture_dsn" AURORA_TEST_DATABASE_URL="$fixture_dsn"             AURORA_PHASE36_POSTGRES_DSN="$fixture_dsn" AURORA_PHASE37_POSTGRES_DSN="$fixture_dsn"             /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"' intel-ci "$fixture_dir" "$py" -m pytest -q
