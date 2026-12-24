@@ -15,6 +15,7 @@ class IdentityTests(unittest.TestCase):
     def setUp(self):
         CURRENT_WORKSPACE.set(None)
         self.temp = tempfile.TemporaryDirectory()
+        self.created_test_workspace_ids = []
         self.store = Store(Path(self.temp.name) / "identity.db", database_url=os.getenv("AURORA_TEST_DATABASE_URL"))
         self.operations = Operations(self.store)
         if self.store.backend == "postgres":
@@ -30,6 +31,14 @@ class IdentityTests(unittest.TestCase):
             with self.store.db() as connection:
                 for table in ("deliveries", "webhooks", "case_notes", "case_incidents", "cases", "notes", "alerts", "timeline", "evidence", "incidents", "watchlists", "api_tokens", "memberships", "users"):
                     connection.execute(f"DELETE FROM {table}")
+        # Shared PostgreSQL fixtures persist between test cases. Remove only
+        # workspaces created by this identity test, not the default workspace
+        # or any existing workspace. Audit records remain immutable.
+        if self.created_test_workspace_ids:
+            with self.store.db() as connection:
+                for workspace_id in self.created_test_workspace_ids:
+                    self.assertNotEqual(workspace_id, self.store.identity.default_workspace)
+                    connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,))
         self.temp.cleanup()
 
     def test_first_admin_is_workspace_owner(self):
@@ -38,6 +47,7 @@ class IdentityTests(unittest.TestCase):
 
     def test_workspace_token_isolation_and_revocation(self):
         second = self.store.identity.create_workspace(self.owner_context, "Second Workspace")
+        self.created_test_workspace_ids.append(second["id"])
         self.store.identity.add_membership(self.owner_context, self.viewer["id"], "analyst", second["id"])
         viewer_token_record, viewer_secret = self.store.identity.issue_token(self.owner_context, self.viewer["id"], "second-workspace", workspace_id=second["id"])
         owner_token_record, owner_secret = self.store.identity.issue_token(self.owner_context, self.owner["id"], "second-owner", workspace_id=second["id"])
