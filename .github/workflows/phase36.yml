@@ -19,6 +19,14 @@ on:
       - '.github/workflows/phase36.yml'
       - '.github/workflows/phase35.yml'
   workflow_dispatch:
+    inputs:
+      run_live_proof:
+        description: Explicitly authorize real provider qualification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   phase36:
@@ -33,18 +41,32 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install runtime dependencies
         run: python -m pip install -r aurora-live/requirements.txt
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Compile operational release chain
         working-directory: aurora-live
-        run: python -m py_compile phase36_sources.py phase36_store.py phase36_operations.py phase36_worker.py phase36_complete.py release_wsgi.py tests/test_phase36.py
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile phase36_sources.py phase36_store.py phase36_operations.py phase36_worker.py phase36_complete.py release_wsgi.py tests/test_phase36.py
+          INTEL_FIXTURE_COMMAND
       - name: Run Phase 36 qualification
         working-directory: aurora-live
-        run: python -m unittest tests.test_phase36
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest tests.test_phase36
+          INTEL_FIXTURE_COMMAND
       - name: Run Phase 35 regression
         working-directory: aurora-live
-        run: python -m unittest tests.test_phase35
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest tests.test_phase35
+          INTEL_FIXTURE_COMMAND
       - name: Verify release compatibility
         working-directory: aurora-live
-        run: python -c "import release_wsgi; from phase36_complete import Phase36Application; assert isinstance(release_wsgi.application, Phase36Application)"
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -c "import release_wsgi; from phase36_complete import Phase36Application; assert isinstance(release_wsgi.application, Phase36Application)"
+          INTEL_FIXTURE_COMMAND
 
   postgres-durability:
     runs-on: ubuntu-latest
@@ -53,28 +75,37 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: aurora
-          POSTGRES_PASSWORD: aurora
-          POSTGRES_DB: aurora
+          POSTGRES_PASSWORD: aurora-test-password
+          POSTGRES_DB: aurora_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U aurora -d aurora"
+          --health-cmd "pg_isready -U aurora -d aurora_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
     env:
-      AURORA_PHASE36_POSTGRES_DSN: postgresql://aurora:aurora@localhost:5432/aurora
+      AURORA_TEST_DATABASE_URL: postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python -m pip install -r aurora-live/requirements.txt
+      - name: Establish isolated outbound-denied fixture runtime
+        env:
+          FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
+          FIXTURE_DATABASE_URL: postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_test
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Prove PostgreSQL operational-store contract
         working-directory: aurora-live
-        run: python -m unittest tests.test_phase36.Phase36Tests.test_postgres_operational_store_contract
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          AURORA_PHASE36_POSTGRES_DSN="$AURORA_TEST_DATABASE_URL" python -m unittest tests.test_phase36.Phase36Tests.test_postgres_operational_store_contract
+          INTEL_FIXTURE_COMMAND
 
   live-region-proof:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_proof == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:

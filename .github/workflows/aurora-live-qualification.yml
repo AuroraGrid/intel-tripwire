@@ -7,12 +7,45 @@ on:
       - "aurora-live/**"
       - "!aurora-live/tests/**"
   workflow_dispatch:
+    inputs:
+      run_live_proof:
+        description: Explicitly authorize real provider qualification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  offline-fixture-validation:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_live_proof != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c
+        with:
+          python-version: "3.12"
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
+      - name: Validate registry and local release fixtures (not live qualification)
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_phase9_10_release_gates.py" -v
+          python aurora-live/phase9_breadth_qualification.py --offline --output /tmp/phase9-fixture-qualification.json
+          python aurora-live/phase10_release_qualification.py --fixture-offline --output /tmp/phase10-fixture-qualification.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result=json.loads(Path("/tmp/phase10-fixture-qualification.json").read_text())
+          assert result["fixture_passed"] is True and result["passed"] is None
+          assert result["real_release_qualification"] == "UNRESOLVED"
+          print("Fixture checks PASS; real external qualification UNRESOLVED (not executed).")
+          PY
+          INTEL_FIXTURE_COMMAND
+
   qualify-live-sources:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_proof == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
