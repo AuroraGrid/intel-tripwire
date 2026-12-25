@@ -45,7 +45,8 @@ jobs:
           INTEL_FIXTURE_COMMAND
 
   postgres-restore:
-    runs-on: ubuntu-latest
+    # Noble provides the matching PostgreSQL 16 client; ubuntu-latest moved to 26.04.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -67,7 +68,14 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r aurora-live/requirements.txt
       - name: Install PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$VERSION_ID" = "24.04"
+          sudo apt-get update
+          apt-cache policy postgresql-client-16
+          sudo apt-get install -y postgresql-client-16
+          dpkg-query -W postgresql-client-16
       - name: Establish isolated outbound-denied fixture runtime
         env:
           FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
