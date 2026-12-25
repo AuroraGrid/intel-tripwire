@@ -7,7 +7,10 @@ from unittest.mock import patch
 
 from durable_public import DurableAbuseLimiter, DurableNotificationStore
 from phase42_complete import Phase42Application
-from webhook_dns_fixture import mock_public_webhook_dns
+if __package__:
+    from .webhook_dns_fixture import mock_public_webhook_dns
+else:
+    from webhook_dns_fixture import mock_public_webhook_dns
 from phase43_complete import Phase43Application
 from phase43_public import AbuseLimiter, public_config
 from storage import Store

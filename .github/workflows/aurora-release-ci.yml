@@ -69,7 +69,7 @@ jobs:
       - run: |
           set +e
           bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
-          python aurora-live/phase10_release_qualification.py --offline --output phase10-offline-qualification.json
+          python aurora-live/phase10_release_qualification.py --fixture-offline --output phase10-offline-qualification.json
           INTEL_FIXTURE_COMMAND
           status=$?
           set -e

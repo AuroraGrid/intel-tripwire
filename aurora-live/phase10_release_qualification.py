@@ -162,17 +162,49 @@ def qualify(run_live: bool = True) -> dict[str, Any]:
     return result
 
 
+
+def qualify_fixture_only() -> dict[str, Any]:
+    """Check only local static assets and performance; never authenticate live coverage."""
+    static = all_static_assets()
+    counts = dict(Counter(str(row.get("type")) for row in static))
+    performance = performance_qualify(objects=20000, iterations=15)
+    fixture_gates = {
+        "webgl_and_filtering": performance.get("performance_passed", False),
+        "chokepoints": counts.get("chokepoint", 0) >= BASELINES["chokepoint"],
+        "hotspots": counts.get("hotspot", 0) >= BASELINES["hotspot"],
+        "markets": counts.get("market", 0) >= BASELINES["market"],
+    }
+    unresolved = ("countries", "cables", "pipeline_lng", "datacenters", "all_live_layers_healthy")
+    return {
+        "schema_version": "1.4",
+        "mode": "fixture-offline",
+        "baselines": BASELINES,
+        "counts": {**counts, "country": None, "country_features": None,
+                   "cable": None, "pipeline_lng": None, "datacenter": None,
+                   "static_assets": len(static)},
+        "health": [],
+        "performance": performance,
+        "gates": {**fixture_gates, **{name: None for name in unresolved}},
+        "fixture_passed": all(fixture_gates.values()),
+        "passed": None,
+        "real_release_qualification": "UNRESOLVED",
+        "verification_note": "Local static/reference and performance checks only; no external coverage claims. "
+                             "Live qualification is not executed, and unknown values are not zeros.",
+    }
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--offline", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true")
+    mode.add_argument("--fixture-offline", action="store_true")
     parser.add_argument("--output", default="")
     args = parser.parse_args()
-    result = qualify(not args.offline)
+    result = qualify_fixture_only() if args.fixture_offline else qualify(not args.offline)
     text = json.dumps(result, indent=2, sort_keys=True)
     print(text)
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
-    raise SystemExit(0 if result["passed"] else 1)
+    raise SystemExit(0 if (result["fixture_passed"] if args.fixture_offline else result["passed"]) else 1)
 
 
 if __name__ == "__main__":
