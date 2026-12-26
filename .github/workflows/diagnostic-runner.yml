@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   diagnostic:
     runs-on: ubuntu-latest
@@ -13,14 +16,10 @@ jobs:
 
       - name: Runner info
         run: |
-          echo "=== uname ==="
-          uname -a || hostname
-          echo "=== whoami ==="
-          whoami || id || echo "whoami unavailable"
-          echo "=== env sample ==="
-          env | sort | sed -n '1,200p' || set
-          echo "=== workspace files ==="
-          ls -la || dir
+          echo "=== runner platform ==="
+          uname -srm
+          printf 'runner_os=%s\nrunner_arch=%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+          git --version
 
       - name: Quick sleep
         run: sleep 1

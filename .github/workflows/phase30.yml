@@ -35,19 +35,28 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r aurora-live/requirements.txt
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Compile release
-        run: >-
-          python -m py_compile
-          aurora-live/phase30_distribution.py
-          aurora-live/phase30_complete.py
-          aurora-live/release_wsgi.py
-          aurora-live/tests/test_phase30.py
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile aurora-live/phase30_distribution.py aurora-live/phase30_complete.py aurora-live/release_wsgi.py aurora-live/tests/test_phase30.py
+          INTEL_FIXTURE_COMMAND
       - name: Verify imports
         working-directory: aurora-live
         env:
           AURORA_GROQ_ENABLED: "false"
-        run: python -c "import phase30_distribution, phase30_complete, release_wsgi"
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -c "import phase30_distribution, phase30_complete, release_wsgi"
+          INTEL_FIXTURE_COMMAND
       - name: Run Phase 30 tests
-        run: python -m unittest discover -s aurora-live/tests -p "test_phase30.py" -v
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_phase30.py" -v
+          INTEL_FIXTURE_COMMAND
       - name: Run Phase 29 regression
-        run: python -m unittest discover -s aurora-live/tests -p "test_phase29.py" -v
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_phase29.py" -v
+          INTEL_FIXTURE_COMMAND

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from webhook_dns_fixture import mock_public_webhook_dns
 from identity import CURRENT_WORKSPACE
 from operations import Operations
 from storage import Store, now
@@ -60,7 +61,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_refresh_queues_new_alert_deliveries(self):
         self.store.add_watchlist(self.user["id"], {"name": "Ports", "query": "port"}, self.workspace_id)
-        with patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))]):
+        with mock_public_webhook_dns():
             self.ops.add_webhook(self.user["id"], {"name": "Ops", "url": "https://hooks.example.com/aurora"}, self.workspace_id)
         collector = lambda force=True: {"events": [EVENT]}
         with patch.dict(os.environ, {"AURORA_REFRESH_INTERVAL_SECONDS": "10", "AURORA_DELIVERY_INTERVAL_SECONDS": "10"}, clear=False):
@@ -73,7 +74,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_retry_backoff_and_dead_letter(self):
         self.store.add_watchlist(self.user["id"], {"name": "Ports", "query": "port"}, self.workspace_id)
-        with patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))]):
+        with mock_public_webhook_dns():
             self.ops.add_webhook(self.user["id"], {"name": "Ops", "url": "https://hooks.example.com/aurora"}, self.workspace_id)
         result = self.store.ingest({"events": [EVENT]}, workspace_id=self.workspace_id)
         self.assertEqual(result["created"], 1)
@@ -81,7 +82,7 @@ class WorkerTests(unittest.TestCase):
         self.ops.queue_deliveries(self.user["id"], alert["id"], self.workspace_id)
         queue = DeliveryQueue(self.ops, max_attempts=2, base_backoff=1, max_backoff=2)
         def failing(*args, **kwargs): raise RuntimeError("network down")
-        with patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))]):
+        with mock_public_webhook_dns():
             first = queue.deliver_due(opener=failing)
         self.assertEqual(first["failed"], 1)
         with self.store.db() as connection:
@@ -89,7 +90,7 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(row["status"], "failed")
             self.assertIsNotNone(row["next_attempt_at"])
             connection.execute("UPDATE deliveries SET next_attempt_at=? WHERE workspace_id=?", (now(), self.workspace_id))
-        with patch("webhook_security.socket.getaddrinfo", return_value=[(2, 1, 0, "", ("93.184.216.34", 443))]):
+        with mock_public_webhook_dns():
             second = queue.deliver_due(opener=failing)
         self.assertEqual(second["dead"], 1)
         with self.store.db() as connection:

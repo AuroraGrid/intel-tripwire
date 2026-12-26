@@ -34,18 +34,29 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r aurora-live/requirements.txt
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Compile platform and worker
-        run: python -m py_compile aurora-live/database.py aurora-live/identity.py aurora-live/storage.py aurora-live/operations.py aurora-live/delivery.py aurora-live/feeds.py aurora-live/platform_api.py aurora-live/platform_wsgi.py aurora-live/production_wsgi.py aurora-live/worker_state.py aurora-live/worker_delivery.py aurora-live/worker.py aurora-live/scripts/migrate_sqlite_to_postgres.py
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile aurora-live/database.py aurora-live/identity.py aurora-live/storage.py aurora-live/operations.py aurora-live/delivery.py aurora-live/feeds.py aurora-live/platform_api.py aurora-live/platform_wsgi.py aurora-live/production_wsgi.py aurora-live/worker_state.py aurora-live/worker_delivery.py aurora-live/worker.py aurora-live/scripts/migrate_sqlite_to_postgres.py
+          INTEL_FIXTURE_COMMAND
       - name: Run SQLite tests
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           python -m unittest discover -s aurora-live/tests -p "test_platform.py" -v
           python -m unittest discover -s aurora-live/tests -p "test_wsgi.py" -v
           python -m unittest discover -s aurora-live/tests -p "test_worker.py" -v
           python -m unittest discover -s aurora-live/tests -p "test_identity.py" -v
+          INTEL_FIXTURE_COMMAND
       - name: Smoke-test one worker tick
-        run: cd aurora-live && AURORA_OFFLINE=1 DATABASE_PATH=/tmp/aurora-worker.db python worker.py --once --worker-id ci-worker
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          cd aurora-live && AURORA_OFFLINE=1 DATABASE_PATH=/tmp/aurora-worker.db python worker.py --once --worker-id ci-worker
+          INTEL_FIXTURE_COMMAND
       - name: Smoke-test API and dashboard
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           cd aurora-live
           DATABASE_PATH=/tmp/aurora-platform.db AURORA_QUIET=1 gunicorn production_wsgi:application --bind 127.0.0.1:8090 --workers 1 --timeout 30 > /tmp/aurora-platform.log 2>&1 &
           echo $! > /tmp/aurora-platform.pid
@@ -63,10 +74,17 @@ jobs:
           assert "AURORA Operations Console" in page and "Global Intelligence Picture" in page
           assert headers.get("X-Content-Type-Options")=="nosniff"
           PY
+          INTEL_FIXTURE_COMMAND
       - if: failure()
-        run: cat /tmp/aurora-platform.log || true
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          cat /tmp/aurora-platform.log || true
+          INTEL_FIXTURE_COMMAND
       - if: always()
-        run: if [ -f /tmp/aurora-platform.pid ]; then kill "$(cat /tmp/aurora-platform.pid)" 2>/dev/null || true; fi
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          if [ -f /tmp/aurora-platform.pid ]; then kill "$(cat /tmp/aurora-platform.pid)" 2>/dev/null || true; fi
+          INTEL_FIXTURE_COMMAND
 
   postgres:
     runs-on: ubuntu-latest
@@ -93,14 +111,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r aurora-live/requirements.txt
+      - name: Establish isolated outbound-denied fixture runtime
+        env:
+          FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
+          FIXTURE_DATABASE_URL: postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_test
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Run PostgreSQL tests
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           python -m unittest discover -s aurora-live/tests -p "test_platform.py" -v
           python -m unittest discover -s aurora-live/tests -p "test_worker.py" -v
           python -m unittest discover -s aurora-live/tests -p "test_identity.py" -v
           python -m unittest discover -s aurora-live/tests -p "test_migration.py" -v
+          INTEL_FIXTURE_COMMAND
       - name: Smoke-test PostgreSQL worker and API
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           cd aurora-live
           AURORA_OFFLINE=1 DATABASE_URL="$AURORA_TEST_DATABASE_URL" python worker.py --once --worker-id postgres-ci-worker
           DATABASE_URL="$AURORA_TEST_DATABASE_URL" AURORA_ALLOWED_HOSTS=127.0.0.1,localhost gunicorn production_wsgi:application --bind 127.0.0.1:8092 --workers 2 --timeout 30 > /tmp/aurora-postgres.log 2>&1 &
@@ -116,10 +142,17 @@ jobs:
               except Exception:time.sleep(.5)
           else:raise SystemExit("PostgreSQL API did not become healthy")
           PY
+          INTEL_FIXTURE_COMMAND
       - if: failure()
-        run: cat /tmp/aurora-postgres.log || true
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          cat /tmp/aurora-postgres.log || true
+          INTEL_FIXTURE_COMMAND
       - if: always()
-        run: if [ -f /tmp/aurora-postgres.pid ]; then kill "$(cat /tmp/aurora-postgres.pid)" 2>/dev/null || true; fi
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          if [ -f /tmp/aurora-postgres.pid ]; then kill "$(cat /tmp/aurora-postgres.pid)" 2>/dev/null || true; fi
+          INTEL_FIXTURE_COMMAND
 
   container:
     runs-on: ubuntu-latest
@@ -129,13 +162,14 @@ jobs:
       - run: docker build -t aurora-platform-ci aurora-live
       - name: Run platform and worker containers
         run: |
-          docker network create aurora-ci
-          docker run -d --name aurora-platform-ci --network aurora-ci -p 8091:8090 -e AURORA_BOOTSTRAP_SECRET=test-bootstrap-secret -e AURORA_WEBHOOK_SECRET=test-webhook-secret -e AURORA_ALLOWED_HOSTS=127.0.0.1,localhost -e AURORA_CORS_ORIGIN=http://127.0.0.1:8091 -v aurora-platform-ci-data:/data aurora-platform-ci
-          docker run -d --name aurora-worker-ci --network aurora-ci -e AURORA_OFFLINE=1 -e DATABASE_PATH=/data/aurora-live.db -v aurora-platform-ci-data:/data aurora-platform-ci python worker.py
+          docker run -d --name aurora-platform-ci --network none --cap-drop ALL --security-opt no-new-privileges -e AURORA_BOOTSTRAP_SECRET=test-bootstrap-secret -e AURORA_WEBHOOK_SECRET=test-webhook-secret -e AURORA_ALLOWED_HOSTS=127.0.0.1,localhost -e AURORA_CORS_ORIGIN=http://127.0.0.1:8090 -v aurora-platform-ci-data:/data aurora-platform-ci
+          docker run -d --name aurora-worker-ci --network none --cap-drop ALL --security-opt no-new-privileges -e AURORA_OFFLINE=1 -e DATABASE_PATH=/data/aurora-live.db -v aurora-platform-ci-data:/data aurora-platform-ci python worker.py
       - name: Check platform and worker health
         run: |
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' aurora-platform-ci)" = none
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' aurora-worker-ci)" = none
           for i in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8091/api/platform/ready | grep -q '"status":"ready"' && docker logs aurora-worker-ci 2>&1 | grep -q worker_started; then
+            if docker exec aurora-platform-ci python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8090/api/platform/ready",timeout=3).read().decode())' | grep -q '"status":"ready"' && docker logs aurora-worker-ci 2>&1 | grep -q worker_started; then
               docker top aurora-platform-ci | grep -q gunicorn
               docker top aurora-worker-ci | grep -q 'python worker.py'
               exit 0
@@ -148,4 +182,3 @@ jobs:
       - if: always()
         run: |
           docker rm -f aurora-platform-ci aurora-worker-ci 2>/dev/null || true
-          docker network rm aurora-ci 2>/dev/null || true

@@ -40,18 +40,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Compile backend
-        run: python -m py_compile aurora-live/app.py
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile aurora-live/app.py
+          INTEL_FIXTURE_COMMAND
 
       - name: Run evidence-model tests
         shell: bash
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           set +e
           python -m unittest discover -s aurora-live/tests -p "test_*.py" -v 2>&1 | tee /tmp/aurora-tests-${{ matrix.python-version }}.log
           status=${PIPESTATUS[0]}
           echo "$status" > /tmp/aurora-tests-${{ matrix.python-version }}.status
           exit "$status"
-
+          INTEL_FIXTURE_COMMAND
       - name: Upload test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,16 +70,18 @@ jobs:
 
       - name: Start offline server
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           python aurora-live/app.py --offline --host 127.0.0.1 --port 8080 > /tmp/aurora-live.log 2>&1 &
           echo $! > /tmp/aurora-live.pid
-
+          INTEL_FIXTURE_COMMAND
       - name: Smoke-test API and browser
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           python - <<'PY'
           import json
           import time
           import urllib.request
-
+          
           base = "http://127.0.0.1:8080"
           last_error = None
           for _ in range(30):
@@ -87,26 +95,31 @@ jobs:
                   time.sleep(1)
           else:
               raise SystemExit(f"Server did not become healthy: {last_error}")
-
+          
           with urllib.request.urlopen(base + "/api/events", timeout=10) as response:
               events = json.load(response)
           assert events.get("event_count", 0) >= 1, events
           assert events.get("mode") == "offline_fallback", events
           assert events.get("events"), events
-
+          
           with urllib.request.urlopen(base + "/", timeout=5) as response:
               page = response.read().decode("utf-8")
           assert "AURORA LIVE" in page, page[:500]
           print(f"Validated {events['event_count']} events and {events['evidence_count']} evidence records")
           PY
-
+          INTEL_FIXTURE_COMMAND
       - name: Show server log on failure
         if: failure()
-        run: cat /tmp/aurora-live.log || true
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          cat /tmp/aurora-live.log || true
+          INTEL_FIXTURE_COMMAND
 
       - name: Stop offline server
         if: always()
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
           if [ -f /tmp/aurora-live.pid ]; then
             kill "$(cat /tmp/aurora-live.pid)" 2>/dev/null || true
           fi
+          INTEL_FIXTURE_COMMAND

@@ -4,31 +4,35 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   postgres-integration:
     name: Postgres integration tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
+          POSTGRES_DB: intel_ci_disposable
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=2s --health-retries=10
+          --health-cmd="pg_isready -U postgres -d intel_ci_disposable" --health-interval=5s --health-timeout=2s --health-retries=10
     env:
-      AURORA_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-      AURORA_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
-      AURORA_PHASE36_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres
-      AURORA_PHASE37_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres
+      AURORA_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
+      AURORA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
+      AURORA_PHASE36_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
+      AURORA_PHASE37_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c
         with:
           python-version: '3.12'
 
@@ -39,7 +43,43 @@ jobs:
           # Install the runtime dependencies used by the aurora-live package (avoid Windows-only conflicts)
           python -m pip install -r aurora-live/requirements.txt
 
-      - name: Run tests
+      - name: Run full suite as an isolated outbound-denied fixture user
+        shell: bash
+        env:
+          FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
         run: |
-          # Run the full test suite so Postgres-integration tests execute (they are conditionally skipped locally).
-          python -m pytest -q
+          set -euo pipefail
+          # Dedicated hosted job and attached disposable service only; never a supplied database.
+          sudo useradd --system --user-group --create-home intel-ci
+          fixture_uid="$(id -u intel-ci)"
+          fixture_dir="$(mktemp -d /tmp/intel-ci-fixture.XXXXXX)"
+          git archive HEAD | tar -x -C "$fixture_dir"
+          sudo chown -R intel-ci:intel-ci "$fixture_dir"
+          py="$(command -v python)"
+          # Docker may DNAT the local published service port to its bridge IPv4.
+          pg_ips="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$FIXTURE_CONTAINER_ID")"
+          test -n "$pg_ips"
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -j REJECT
+          for ip in $pg_ips; do
+            python -c 'import ipaddress,sys; a=ipaddress.ip_address(sys.argv[1]); assert a.version==4 and a.is_private' "$ip"
+            sudo iptables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -d "$ip" -p tcp --dport 5432 -j ACCEPT
+          done
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -o lo -j ACCEPT
+          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -j REJECT
+          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$fixture_uid" -o lo -j ACCEPT
+          fixture_dsn='postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable'
+          # Fail closed if either real firewall denial or real DB fixture identity is not established.
+          sudo -u intel-ci env -i HOME=/home/intel-ci PATH=/usr/bin:/bin /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"' intel-ci "$fixture_dir" "$py" - <<'PYCODE'
+          import psycopg,socket
+          with psycopg.connect("postgres://postgres:postgres@127.0.0.1:5432/intel_ci_disposable",connect_timeout=5) as con:
+              assert con.execute("select current_database()").fetchone()[0]=="intel_ci_disposable"
+          for family, address in [(socket.AF_INET,("192.0.2.1",443)),(socket.AF_INET6,("2001:db8::1",443,0,0))]:
+              try:
+                  with socket.socket(family,socket.SOCK_STREAM) as sock:
+                      sock.settimeout(2)
+                      sock.connect(address)
+              except OSError:
+                  continue
+              raise RuntimeError("non-fixture connection unexpectedly allowed")
+          PYCODE
+          sudo -u intel-ci env -i HOME=/home/intel-ci PATH=/usr/bin:/bin             AURORA_TEST_POSTGRES_URL="$fixture_dsn" AURORA_TEST_DATABASE_URL="$fixture_dsn"             AURORA_PHASE36_POSTGRES_DSN="$fixture_dsn" AURORA_PHASE37_POSTGRES_DSN="$fixture_dsn"             /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"' intel-ci "$fixture_dir" "$py" -m pytest -q

@@ -29,9 +29,20 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r aurora-live/requirements.txt
-      - run: python -m py_compile aurora-live/identity.py aurora-live/storage.py aurora-live/operations.py aurora-live/production_wsgi.py aurora-live/worker.py
-      - run: python -m unittest discover -s aurora-live/tests -p "test_identity.py" -v
-      - run: python -m unittest discover -s aurora-live/tests -p "test_identity_api.py" -v
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile aurora-live/identity.py aurora-live/storage.py aurora-live/operations.py aurora-live/production_wsgi.py aurora-live/worker.py
+          INTEL_FIXTURE_COMMAND
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_identity.py" -v
+          INTEL_FIXTURE_COMMAND
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_identity_api.py" -v
+          INTEL_FIXTURE_COMMAND
 
   postgres:
     runs-on: ubuntu-latest
@@ -57,5 +68,16 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r aurora-live/requirements.txt
-      - run: python -m unittest discover -s aurora-live/tests -p "test_identity.py" -v
-      - run: python -m unittest discover -s aurora-live/tests -p "test_migration.py" -v
+      - name: Establish isolated outbound-denied fixture runtime
+        env:
+          FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
+          FIXTURE_DATABASE_URL: postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_identity
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_identity.py" -v
+          INTEL_FIXTURE_COMMAND
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_migration.py" -v
+          INTEL_FIXTURE_COMMAND

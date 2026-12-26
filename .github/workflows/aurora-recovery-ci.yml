@@ -29,12 +29,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r aurora-live/requirements.txt
-      - run: python -m py_compile aurora-live/observability.py aurora-live/backup.py aurora-live/production_wsgi.py aurora-live/worker.py
-      - run: python -m unittest discover -s aurora-live/tests -p "test_observability.py" -v
-      - run: python -m unittest discover -s aurora-live/tests -p "test_backup.py" -v
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile aurora-live/observability.py aurora-live/backup.py aurora-live/production_wsgi.py aurora-live/worker.py
+          INTEL_FIXTURE_COMMAND
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_observability.py" -v
+          INTEL_FIXTURE_COMMAND
+      - run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest discover -s aurora-live/tests -p "test_backup.py" -v
+          INTEL_FIXTURE_COMMAND
 
   postgres-restore:
-    runs-on: ubuntu-latest
+    # Noble provides the matching PostgreSQL 16 client; ubuntu-latest moved to 26.04.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -56,17 +68,38 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r aurora-live/requirements.txt
       - name: Install PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$VERSION_ID" = "24.04"
+          sudo apt-get update
+          apt-cache policy postgresql-client-16
+          sudo apt-get install -y postgresql-client-16
+          dpkg-query -W postgresql-client-16
+      - name: Establish isolated outbound-denied fixture runtime
+        env:
+          FIXTURE_CONTAINER_ID: ${{ job.services.postgres.id }}
+          FIXTURE_DATABASE_URL: postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_source
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Initialize source database
         env:
           PGPASSWORD: aurora-test-password
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          psql --version | grep -E '^psql \(PostgreSQL\) 16\.'
           psql -h 127.0.0.1 -U aurora -d aurora_source -c "CREATE TABLE recovery_probe(id integer primary key, value text); INSERT INTO recovery_probe VALUES (1, 'aurora');"
           createdb -h 127.0.0.1 -U aurora aurora_restore
+          INTEL_FIXTURE_COMMAND
       - name: Create and verify backup
         env:
           PGPASSWORD: aurora-test-password
         run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          pg_dump --version | grep -E '^pg_dump \(PostgreSQL\) 16\.'
+          pg_restore --version | grep -E '^pg_restore \(PostgreSQL\) 16\.'
           python aurora-live/backup.py create --database postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_source --output /tmp/aurora.dump
           python aurora-live/backup.py verify --backup /tmp/aurora.dump --target-database postgresql://aurora:aurora-test-password@127.0.0.1:5432/aurora_restore
           test "$(psql -h 127.0.0.1 -U aurora -d aurora_restore -Atqc 'SELECT value FROM recovery_probe WHERE id=1')" = "aurora"
+          INTEL_FIXTURE_COMMAND

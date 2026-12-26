@@ -19,6 +19,11 @@ on:
       - '.github/workflows/phase35.yml'
       - '.github/workflows/phase34.yml'
   workflow_dispatch:
+    inputs:
+      run_live_proof:
+        description: Explicitly authorize real NASA EPIC ingestion
+        type: boolean
+        default: false
 
 jobs:
   phase35:
@@ -31,20 +36,36 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Establish isolated outbound-denied fixture runtime
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-setup.sh"
       - name: Compile ingestion release chain
         working-directory: aurora-live
-        run: python -m py_compile phase35_sources.py phase35_ingestion.py phase35_worker.py phase35_complete.py release_wsgi.py tests/test_phase35.py
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m py_compile phase35_sources.py phase35_ingestion.py phase35_worker.py phase35_complete.py release_wsgi.py tests/test_phase35.py
+          INTEL_FIXTURE_COMMAND
       - name: Run Phase 35 qualification
         working-directory: aurora-live
-        run: python -m unittest tests.test_phase35
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest tests.test_phase35
+          INTEL_FIXTURE_COMMAND
       - name: Run Phase 34 regression
         working-directory: aurora-live
-        run: python -m unittest tests.test_phase34
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -m unittest tests.test_phase34
+          INTEL_FIXTURE_COMMAND
       - name: Verify release compatibility
         working-directory: aurora-live
-        run: python -c "import release_wsgi; from phase35_complete import Phase35Application; assert isinstance(release_wsgi.application, Phase35Application)"
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/intel-fixture-run.sh" <<'INTEL_FIXTURE_COMMAND'
+          python -c "import release_wsgi; from phase35_complete import Phase35Application; assert isinstance(release_wsgi.application, Phase35Application)"
+          INTEL_FIXTURE_COMMAND
 
   live-official-source-proof:
+    # Real upstream requests are explicitly dispatched; compile and unit gates remain automatic.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_proof == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

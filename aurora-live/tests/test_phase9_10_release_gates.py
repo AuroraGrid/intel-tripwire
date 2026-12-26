@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from phase9_breadth_qualification import qualify as phase9_qualify
 from phase9_scale import catalog_summary, curated_streams, scaled_registry_manifest, scheduled_providers
 from phase10_assets import all_static_assets, static_counts
-from phase10_release_qualification import qualify as phase10_qualify
+from phase10_release_qualification import qualify as phase10_qualify, qualify_fixture_only
 
 
 class PhaseNineTenReleaseGateTests(unittest.TestCase):
@@ -47,6 +47,31 @@ class PhaseNineTenReleaseGateTests(unittest.TestCase):
         self.assertTrue(result["gates"]["markets"])
         self.assertTrue(result["gates"]["webgl_and_filtering"])
         self.assertTrue(result["passed"])
+
+
+    @patch("phase10_release_qualification._request_json", side_effect=AssertionError("external request attempted"))
+    @patch("phase10_release_qualification.world_bank_countries", side_effect=AssertionError("country fetch attempted"))
+    @patch("phase10_release_qualification.country_features", side_effect=AssertionError("geometry fetch attempted"))
+    def test_fixture_offline_is_local_and_never_claims_live_release(self, geometry, country, request):
+        result = qualify_fixture_only()
+        self.assertTrue(result["fixture_passed"])
+        self.assertIsNone(result["passed"])
+        self.assertEqual(result["mode"], "fixture-offline")
+        self.assertEqual(result["real_release_qualification"], "UNRESOLVED")
+        for name in ("countries", "cables", "pipeline_lng", "datacenters", "all_live_layers_healthy"):
+            self.assertIsNone(result["gates"][name])
+        for name in ("country", "country_features", "cable", "pipeline_lng", "datacenter"):
+            self.assertIsNone(result["counts"][name])
+        geometry.assert_not_called()
+        country.assert_not_called()
+        request.assert_not_called()
+
+    @patch("phase10_release_qualification.performance_qualify", return_value={"performance_passed": False})
+    def test_fixture_offline_fails_real_local_defect(self, _performance):
+        result = qualify_fixture_only()
+        self.assertFalse(result["fixture_passed"])
+        self.assertIsNone(result["passed"])
+        self.assertEqual(result["real_release_qualification"], "UNRESOLVED")
 
 
 if __name__ == "__main__":
